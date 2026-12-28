@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Speak Quest</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#111827;color:#f3f4f6;max-width:520px;margin:0 auto;padding:16px}
+.card{background:#1f2937;border-radius:14px;padding:16px;margin-bottom:14px}
+button{background:#6366f1;color:#fff;border:0;border-radius:10px;padding:12px 16px;margin:4px 4px 4px 0;font-size:16px}
+button:disabled{opacity:.4}
+textarea,input{width:100%;box-sizing:border-box;border-radius:10px;border:0;padding:10px;font-size:16px;margin:4px 0}
+.big{font-size:28px;font-weight:700}
+nav button{background:#374151}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>🎮 Speak Quest</h1>
+<div class="card" id="stats"></div>
+<nav>
+<button onclick="show('speak')">🎤 Speak</button>
+<button onclick="show('quiz')">📝 Quiz</button>
+<button onclick="show('progress')">📈 Progress</button>
+<button onclick="show('admin')">⚙️ Admin</button>
+</nav>
+
+<section id="speak" class="card">
+  <button onclick="newTopic()">🎲 Random topic</button>
+  <p class="big" id="topic">Tap for a topic</p>
+  <button onclick="prepare()">⏳ Prepare (60s)</button>
+  <button id="rec" onclick="toggleRec()">🎤 Start speaking</button>
+  <p id="msg"></p>
+  <textarea id="text" rows="6" placeholder="Your words appear here (you can also type)"></textarea>
+  <button id="rate" onclick="rate()">⭐ Rate me</button>
+  <div id="result"></div>
+</section>
+
+<section id="quiz" class="card hide"></section>
+<section id="progress" class="card hide"></section>
+
+<section id="admin" class="card hide">
+  <h3>Add a topic</h3>
+  <input id="newTopicText" placeholder="e.g. My favourite festival">
+  <button onclick="addTopic()">Add topic</button>
+  <h3>Add a quiz word</h3>
+  <input id="w" placeholder="Word">
+  <input id="m" placeholder="Meaning">
+  <button onclick="addWord()">Add word</button>
+  <h3>Reset</h3>
+  <button onclick="resetAll()">Delete all progress</button>
+</section>
+
+<script>
+const TOPICS=["My daily routine","My favourite food","A person I admire","My dream job","A memorable journey","My home town","A film I enjoyed","How I spend weekends","Is social media good?","My goals for next year","A rainy day","My best friend"];
+const WORDS=[["eager","very keen to do something"],["consistent","doing something regularly"],["fluent","able to speak easily"],["confident","sure of yourself"],["improve","to get better"],["brilliant","excellent"],["queue","a line of people waiting"],["knackered","very tired (informal)"],["keen","enthusiastic"],["reckon","to think or suppose"],["fortnight","two weeks"],["reliable","can be trusted"],["achieve","to reach a goal"],["curious","wanting to know"],["generous","happy to give"],["rarely","not often"]];
+
+let data={xp:0,history:[],topics:[],words:[],days:[],quizDay:""};
+try{Object.assign(data,JSON.parse(localStorage.getItem("speakquest")||"{}"))}catch(e){}
+const save=()=>{try{localStorage.setItem("speakquest",JSON.stringify(data))}catch(e){}header()};
+const $=id=>document.getElementById(id);
+const dayKey=d=>d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate();
+const shuffle=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(p=>p[1]);
+
+function streak(){
+  let n=0,d=new Date();
+  if(!data.days.includes(dayKey(d))) d.setDate(d.getDate()-1);
+  while(data.days.includes(dayKey(d))){n++;d.setDate(d.getDate()-1)}
+  return n;
+}
+function header(){$("stats").textContent=`Level ${Math.floor(data.xp/100)+1} · ${data.xp} XP · 🔥 ${streak()} day streak`}
+function reward(xp){data.xp+=xp;const t=dayKey(new Date());if(!data.days.includes(t))data.days.push(t);save()}
+
+function show(id){
+  ["speak","quiz","progress","admin"].forEach(s=>$(s).classList.toggle("hide",s!==id));
+  if(id==="quiz")quiz();
+  if(id==="progress")progress();
+}
+
+let timer;
+function newTopic(){
+  const all=TOPICS.concat(data.topics);
+  clearInterval(timer);
+  $("topic").textContent=all[Math.floor(Math.random()*all.length)];
+  $("text").value="";$("result").textContent="";$("msg").textContent="";
+}
+function prepare(){
+  let s=60;clearInterval(timer);
+  timer=setInterval(()=>{$("msg").textContent=`Prepare: ${--s}s`;if(!s){clearInterval(timer);$("msg").textContent="Now speak! 🎤"}},1000);
+}
+
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec,listening=false;
+function toggleRec(){
+  if(!SR){$("msg").textContent="No mic support here. Use Chrome, or type your answer.";return}
+  if(listening){rec.stop();return}
+  clearInterval(timer);
+  const before=$("text").value;
+  rec=new SR();rec.lang="en-GB";rec.continuous=true;rec.interimResults=false;
+  rec.onresult=e=>{$("text").value=(before+" "+Array.from(e.results).map(r=>r[0].transcript.trim()).join(" ")).trim()};
+  rec.onerror=e=>$("msg").textContent="Mic error: "+e.error;
+  rec.onend=()=>{listening=false;$("rec").textContent="🎤 Start speaking"};
+  rec.start();listening=true;$("rec").textContent="⏹ Stop";$("msg").textContent="Listening...";
+}
+
+async function rate(){
+  const text=$("text").value.trim();
+  const words=text.toLowerCase().match(/[a-z']+/g)||[];
+  if(words.length<10){$("result").textContent="Say at least 10 words.";return}
+  $("rate").disabled=true;$("result").textContent="Checking...";
+  const variety=new Set(words).size/words.length;
+  const longer=words.filter(w=>w.length>=7).length/words.length;
+  const vocab=Math.max(1,Math.min(10,Math.round(variety*8+longer*15)));
+  let grammar=null,issues=[];
+  try{
+    const res=await fetch("https://api.languagetool.org/v2/check",{method:"POST",body:new URLSearchParams({text,language:"en-GB"})});
+    if(!res.ok)throw 0;
+    const json=await res.json();
+    issues=json.matches.filter(m=>!["PUNCTUATION","CASING","TYPOGRAPHY"].includes(m.rule.category.id));
+    grammar=Math.max(1,Math.round(10-issues.length/words.length*50));
+  }catch(e){}
+  $("result").textContent="";
+  const add=t=>{const p=document.createElement("p");p.textContent=t;$("result").append(p)};
+  add(`📚 Vocabulary: ${vocab}/10`);
+  add(grammar===null?"✏️ Grammar: could not check (internet or limit)":`✏️ Grammar: ${grammar}/10`);
+  add(`🗣 Words spoken: ${words.length}`);
+  issues.slice(0,5).forEach(m=>{
+    const bad=m.context.text.substr(m.context.offset,m.context.length);
+    const fix=m.replacements[0]?` → "${m.replacements[0].value}"`:"";
+    add(`• "${bad}"${fix}: ${m.message}`);
+  });
+  data.history.push({d:dayKey(new Date()),vocab,grammar,n:words.length});
+  reward(20);$("rate").disabled=false;
+}
+
+function quiz(){
+  const box=$("quiz");box.textContent="";
+  if(data.quizDay===dayKey(new Date())){box.textContent="✅ Today's quiz is done. Come back tomorrow!";return}
+  const all=WORDS.concat(data.words);
+  const qs=shuffle(all).slice(0,5);
+  let i=0,score=0;
+  (function next(){
+    box.textContent="";
+    if(i===qs.length){box.textContent=`Score: ${score}/5 🎉`;data.quizDay=dayKey(new Date());reward(score*10);return}
+    const [word,meaning]=qs[i];
+    const h=document.createElement("h3");h.textContent=`${i+1}. What does "${word}" mean?`;box.append(h);
+    const opts=shuffle([meaning,...shuffle(all.filter(x=>x[1]!==meaning)).slice(0,3).map(x=>x[1])]);
+    opts.forEach(o=>{
+      const b=document.createElement("button");b.textContent=o;
+      b.onclick=()=>{
+        box.querySelectorAll("button").forEach(x=>x.disabled=true);
+        const ok=o===meaning;if(ok)score++;
+        const p=document.createElement("p");p.textContent=ok?"✅ Correct!":"❌ Answer: "+meaning;box.append(p);
+        setTimeout(()=>{i++;next()},1500);
+      };
+      box.append(b);
+    });
+  })();
+}
+
+function progress(){
+  const box=$("progress");box.textContent="";
+  if(!data.history.length){box.textContent="No speaking rounds yet.";return}
+  data.history.slice(-10).reverse().forEach(h=>{
+    const p=document.createElement("p");
+    p.textContent=`${h.d}: Vocab ${h.vocab} · Grammar ${h.grammar??"-"} · ${h.n} words`;
+    box.append(p);
+  });
+}
+
+function addTopic(){const t=$("newTopicText").value.trim();if(t){data.topics.push(t);$("newTopicText").value="";save();alert("Topic added")}}
+function addWord(){const w=$("w").value.trim(),m=$("m").value.trim();if(w&&m){data.words.push([w,m]);$("w").value=$("m").value="";save();alert("Word added")}}
+function resetAll(){if(confirm("Delete all progress?")){data={xp:0,history:[],topics:data.topics,words:data.words,days:[],quizDay:""};save()}}
+header();
+</script>
+</body>
+</html>
